@@ -1,0 +1,50 @@
+import hashlib, os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import puente
+
+
+class Fila:
+    def __init__(self, name):
+        self.name = name
+
+
+class Lista:
+    def __init__(self, names):
+        self.files = [Fila(n) for n in names]
+
+
+class FakeApi:
+    def __init__(self, names):
+        self.names = names
+
+    def dataset_list_files(self, ref):
+        return Lista(self.names)
+
+
+def huella(n):
+    return hashlib.sha256(n.encode("utf-8")).hexdigest()[:12]
+
+
+class TestConjunto(unittest.TestCase):
+    def test_todos_presentes(self):
+        nombres = ["a.m4a", "b.m4a"]
+        r = puente.Puente(FakeApi(nombres), None).conjunto("u/x", [huella("a.m4a"), huella("b.m4a")])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["coinciden"], 2)
+
+    def test_falta_uno(self):
+        r = puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", [huella("a.m4a"), huella("b.m4a")])
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["coinciden"], 1)
+
+    def test_no_imprime_nombres(self):
+        r = puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", [huella("a.m4a")])
+        self.assertNotIn("a.m4a", str(r))
+
+    def test_huellas_invalidas_se_rechazan(self):
+        with self.assertRaises(ValueError):
+            puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", ["no-hex"])
+
+
+if __name__ == "__main__":
+    unittest.main()
