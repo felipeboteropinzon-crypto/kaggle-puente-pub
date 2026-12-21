@@ -11,6 +11,7 @@ Operaciones (en `ref` va solo el nombre del cuaderno, sin usuario):
   lanzar REF             sube como cuaderno PRIVADO el código que llega en la entrada `carga`
                          (base64 de zlib de un JSON {codigo, conjuntos, gpu}); no se guarda ni se imprime
   sobre REF PARTE        parte del resultado CIFRADO (sobre.json) de la última corrida
+  resultado REF          resumen.json de la última corrida, solo con claves y tipos fijos (sin texto libre)
 """
 import base64, hashlib, json, os, re, subprocess, sys, tempfile, zlib
 
@@ -193,6 +194,32 @@ class Puente:
         return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
 
 
+    def resultado(self, ref):
+        """Lee resumen.json de la última versión. Solo se aceptan claves y tipos fijos (booleanos, enteros
+        cortos o valores de una lista): nada de texto libre, para que el registro público no lleve datos."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"resumen\.json$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "resumen.json"), None)
+        if not ruta or os.path.getsize(ruta) > 4096:
+            raise ValueError("no hay resumen")
+        with open(ruta, encoding="utf-8") as f:
+            r = json.load(f)
+        esquema = {"tipo": (str, ("sonda-gpu",)), "gpu_detectada": (bool, None), "cuda_disponible": (bool, None),
+                   "sin_datos": (bool, None), "version_python": (str, None)}
+        limpio = {}
+        for k, (tipo, valores) in esquema.items():
+            v = r.get(k)
+            if not isinstance(v, tipo) or (valores and v not in valores):
+                raise ValueError("resumen fuera de esquema")
+            if k == "version_python" and not re.fullmatch(r"\d{1,2}\.\d{1,2}(\.\d{1,3})?", v):
+                raise ValueError("resumen fuera de esquema")
+            limpio[k] = v
+        if set(r) - set(esquema):
+            raise ValueError("resumen con claves no permitidas")
+        return limpio
+
+
     def lanzar(self, ref):
         """Sube como cuaderno PRIVADO (o versión nueva) el código de la entrada `carga`. Solo imprime huellas."""
         usuario, slug = ref_valida(ref)
@@ -249,6 +276,8 @@ def main():
                 res = p.lanzar(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
+            elif op == "resultado":
+                res = p.resultado(ref)
             else:
                 raise ValueError("operación desconocida")
             doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}

@@ -8,7 +8,7 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuota, estado, versiones, cancelar, lanzar, sobre]
+        options: [cuota, estado, versiones, cancelar, lanzar, sobre, resultado]
       ref:
         description: "Solo el nombre del cuaderno o conjunto, sin usuario ni / (no hace falta para cuadernos ni cuota)"
         required: false
