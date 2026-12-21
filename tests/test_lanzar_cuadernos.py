@@ -5,8 +5,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import puente
 
 
+# texto real de kaggle 2.2.5: lleva la versión y la URL con usuario y nombre
+EXITO = "Kernel version {} successfully pushed.  Please check progress at https://www.kaggle.com/code/u403/lote-403-not-found"
+
+
 class TestLanzarCuadernos(unittest.TestCase):
-    def lanzar(self, carga, salida="Kernel version 1 successfully pushed", codigo=0):
+    def lanzar(self, carga, salida=EXITO.format(1), codigo=0):
         crudo = base64.b64encode(zlib.compress(json.dumps(carga).encode())).decode()
         visto = {}
 
@@ -47,6 +51,21 @@ class TestLanzarCuadernos(unittest.TestCase):
             self.assertFalse(r["ok"])
             self.assertEqual(r["falla"], "entrada no valida")
             self.assertNotIn("no-existe", json.dumps(r))
+
+    def test_exito_con_403_en_nombre_o_version_no_es_falla(self):
+        for v in (1, 403, 1403):
+            r, _ = self.lanzar({"codigo": "x=1"}, EXITO.format(v))
+            self.assertEqual((r["ok"], r["falla"], r["version_nueva"]), (True, "", v))
+
+    def test_error_de_subida_con_salida_cero_es_falla(self):
+        for texto, falla in (("Kernel push error: Maximum batch CPU session count reached.", "otro"),
+                             ("Kernel push error: 403 Forbidden", "403"), ("", "otro")):
+            r, _ = self.lanzar({"codigo": "x=1"}, texto)
+            self.assertEqual((r["ok"], r["falla"], r["version_nueva"]), (False, falla, None))
+
+    def test_salida_distinta_de_cero_es_falla(self):
+        r, _ = self.lanzar({"codigo": "x=1"}, EXITO.format(2), codigo=1)
+        self.assertFalse(r["ok"])
 
 
 if __name__ == "__main__":

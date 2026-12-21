@@ -9,7 +9,7 @@ Operaciones (en `ref` va solo el nombre del cuaderno, sin usuario):
   versiones REF A B      estado de las versiones A..B (máximo 40)
   cancelar REF "28,30"   cancela esas versiones si están en cola o corriendo
   lanzar REF             sube como cuaderno PRIVADO el código que llega en la entrada `carga`
-                         (base64 de zlib de un JSON {codigo, conjuntos, gpu}); no se guarda ni se imprime
+                         (base64 de zlib de un JSON {codigo, conjuntos, cuadernos, gpu}); no se guarda ni se imprime
   sobre REF PARTE        parte del resultado CIFRADO (sobre.json) de la última corrida
   conjunto REF           verifica huellas de archivos esperados (carga: {huellas:[...]}), sin nombres
   resultado REF          resumen.json de la última corrida, solo con claves y tipos fijos (sin texto libre)
@@ -277,11 +277,14 @@ class Puente:
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         m = re.search(r"version\s+(\d+)", sube.stdout or "", re.I)
         err = (sube.stderr or "") + (sube.stdout or "")
-        falla = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
-        # Kaggle sube igual aunque una entrada no exista: solo avisa y sale con 0. Eso aquí es una falla.
-        if sube.returncode == 0 and re.search(r"not valid \w+ sources", err, re.I):
+        # El código de salida no basta: Kaggle sale con 0 aunque rechace la subida ("Kernel push error") o aunque
+        # descarte una entrada que no existe. Y el texto de ÉXITO lleva nombre y versión: ahí no se buscan códigos.
+        falla = ""
+        if sube.returncode != 0 or not m or re.search(r"kernel push error", err, re.I):
+            falla = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else "otro")
+        elif re.search(r"not valid \w+ sources", err, re.I):
             falla = "entrada no valida"
-        return {"ok": sube.returncode == 0 and not falla, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
+        return {"ok": not falla, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
                 "sha256_codigo": hashlib.sha256(codigo.encode("utf-8")).hexdigest(), "gpu": gpu, "n_conjuntos": len(conjuntos),
                 "n_cuadernos": len(cuadernos)}
 
@@ -321,7 +324,8 @@ def main():
                 res = p.conjunto(ref, c.get("huellas") or [])
             else:
                 raise ValueError("operación desconocida")
-            doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
+            # un lanzamiento fallido también falla por fuera: el flujo queda en rojo
+            doc = {"operacion": op, "ref": ref, "ok": not (op == "lanzar" and not res["ok"]), "resultado": res}
         except Exception as e:
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
             if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
