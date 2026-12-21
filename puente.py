@@ -225,14 +225,18 @@ class Puente:
         """Solo lectura: comprueba que el conjunto contiene los archivos esperados, comparando huellas
         truncadas (sha256 del NOMBRE, 12 caracteres). Nunca imprime nombres ni contenido."""
         ref_valida(ref)
-        lista = self.api.dataset_list_files(ref)
+        try:
+            lista = self.api.dataset_list_files(ref, page_size=200)
+        except TypeError:
+            lista = self.api.dataset_list_files(ref)
         nombres = [getattr(f, "name", "") or "" for f in (getattr(lista, "files", None) or [])]
         if not nombres:
             raise ValueError("conjunto vacio o inaccesible")
-        if not isinstance(esperados, list) or len(esperados) > 200 or not all(
+        if not isinstance(esperados, list) or not esperados or len(esperados) > 200 or not all(
                 isinstance(x, str) and re.fullmatch(r"[0-9a-f]{12}", x) for x in esperados):
             raise ValueError("huellas esperadas invalidas")
         presentes = {hashlib.sha256(n.encode("utf-8")).hexdigest()[:12] for n in nombres}
+        esperados = sorted(set(esperados))
         coinciden = sum(1 for x in esperados if x in presentes)
         return {"archivos_en_conjunto": len(nombres), "esperados": len(esperados), "coinciden": coinciden,
                 "ok": coinciden == len(esperados)}

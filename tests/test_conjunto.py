@@ -45,6 +45,14 @@ class TestConjunto(unittest.TestCase):
         with self.assertRaises(ValueError):
             puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", ["no-hex"])
 
+    def test_lista_vacia_no_da_ok(self):
+        with self.assertRaises(ValueError):
+            puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", [])
+
+    def test_mas_de_200_se_rechaza(self):
+        with self.assertRaises(ValueError):
+            puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", [huella(str(i)) for i in range(201)])
+
 
 if __name__ == "__main__":
     unittest.main()
