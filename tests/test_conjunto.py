@@ -54,5 +54,13 @@ class TestConjunto(unittest.TestCase):
             puente.Puente(FakeApi(["a.m4a"]), None).conjunto("u/x", [huella(str(i)) for i in range(201)])
 
 
+class TestConjuntoNombreBase(unittest.TestCase):
+    def test_carpeta_no_impide_coincidir(self):
+        esperado = [huella("AUDIO-2026-12-08-05-29-55.m4a")]
+        r = puente.Puente(api=FakeApi(["carpeta/AUDIO-2026-12-08-05-29-55.m4a"]), cliente=None).conjunto("usuario/x", esperado)
+        self.assertEqual(r["coinciden_por_nombre_base"], 1)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["coinciden_por_ruta"], 0)
+
 if __name__ == "__main__":
     unittest.main()
