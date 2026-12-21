@@ -9,7 +9,7 @@ Operaciones (en `ref` va solo el nombre del cuaderno, sin usuario):
   versiones REF A B      estado de las versiones A..B (máximo 40)
   cancelar REF "28,30"   cancela esas versiones si están en cola o corriendo
   lanzar REF             sube como cuaderno PRIVADO el código que llega en la entrada `carga`
-                         (base64 de zlib de un JSON {codigo, conjuntos, gpu}); no se guarda ni se imprime
+                         (base64 de zlib de un JSON {codigo, conjuntos, cuadernos, gpu}); no se guarda ni se imprime
   sobre REF PARTE        parte del resultado CIFRADO (sobre.json) de la última corrida
   conjunto REF           verifica huellas de archivos esperados (carga: {huellas:[...]}), sin nombres
   resultado REF          resumen.json de la última corrida, solo con claves y tipos fijos (sin texto libre)
@@ -260,18 +260,33 @@ class Puente:
             raise ValueError("carga sin codigo")
         if not isinstance(conjuntos, list) or not all(isinstance(x, str) and re.fullmatch(r"[a-z0-9-]{3,60}", x) for x in conjuntos):
             raise ValueError("conjuntos invalidos")
+        # cuadernos de entrada: solo nombres cortos, siempre de la PROPIA cuenta (nunca "otro/cuaderno")
+        cuadernos = c.get("cuadernos") or []
+        if not isinstance(cuadernos, list) or len(cuadernos) > 4 or not all(
+                isinstance(x, str) and re.fullmatch(r"[a-z0-9-]{3,60}", x) for x in cuadernos) or slug in cuadernos:
+            raise ValueError("cuadernos invalidos")
         d = tempfile.mkdtemp()
-        open(os.path.join(d, "codigo.py"), "w", encoding="utf-8").write(codigo)
+        with open(os.path.join(d, "codigo.py"), "w", encoding="utf-8") as f:
+            f.write(codigo)
         meta = {"id": ref, "title": slug, "code_file": "codigo.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": gpu, "enable_tpu": False, "enable_internet": True,
-                "dataset_sources": [f"{usuario}/{x}" for x in conjuntos], "competition_sources": [], "kernel_sources": []}
-        json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
+                "dataset_sources": [f"{usuario}/{x}" for x in conjuntos], "competition_sources": [],
+                "kernel_sources": [f"{usuario}/{x}" for x in cuadernos]}
+        with open(os.path.join(d, "kernel-metadata.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         m = re.search(r"version\s+(\d+)", sube.stdout or "", re.I)
         err = (sube.stderr or "") + (sube.stdout or "")
-        falla = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
-        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
-                "sha256_codigo": hashlib.sha256(codigo.encode("utf-8")).hexdigest(), "gpu": gpu, "n_conjuntos": len(conjuntos)}
+        # El código de salida no basta: Kaggle sale con 0 aunque rechace la subida ("Kernel push error") o aunque
+        # descarte una entrada que no existe. Y el texto de ÉXITO lleva nombre y versión: ahí no se buscan códigos.
+        falla = ""
+        if sube.returncode != 0 or not m or re.search(r"kernel push error", err, re.I):
+            falla = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else "otro")
+        elif re.search(r"not valid \w+ sources", err, re.I):
+            falla = "entrada no valida"
+        return {"ok": not falla, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
+                "sha256_codigo": hashlib.sha256(codigo.encode("utf-8")).hexdigest(), "gpu": gpu, "n_conjuntos": len(conjuntos),
+                "n_cuadernos": len(cuadernos)}
 
 
 def main():
@@ -309,7 +324,8 @@ def main():
                 res = p.conjunto(ref, c.get("huellas") or [])
             else:
                 raise ValueError("operación desconocida")
-            doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
+            # un lanzamiento fallido también falla por fuera: el flujo queda en rojo
+            doc = {"operacion": op, "ref": ref, "ok": not (op == "lanzar" and not res["ok"]), "resultado": res}
         except Exception as e:
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
             if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
