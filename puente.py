@@ -260,18 +260,30 @@ class Puente:
             raise ValueError("carga sin codigo")
         if not isinstance(conjuntos, list) or not all(isinstance(x, str) and re.fullmatch(r"[a-z0-9-]{3,60}", x) for x in conjuntos):
             raise ValueError("conjuntos invalidos")
+        # cuadernos de entrada: solo nombres cortos, siempre de la PROPIA cuenta (nunca "otro/cuaderno")
+        cuadernos = c.get("cuadernos") or []
+        if not isinstance(cuadernos, list) or len(cuadernos) > 4 or not all(
+                isinstance(x, str) and re.fullmatch(r"[a-z0-9-]{3,60}", x) for x in cuadernos) or slug in cuadernos:
+            raise ValueError("cuadernos invalidos")
         d = tempfile.mkdtemp()
-        open(os.path.join(d, "codigo.py"), "w", encoding="utf-8").write(codigo)
+        with open(os.path.join(d, "codigo.py"), "w", encoding="utf-8") as f:
+            f.write(codigo)
         meta = {"id": ref, "title": slug, "code_file": "codigo.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": gpu, "enable_tpu": False, "enable_internet": True,
-                "dataset_sources": [f"{usuario}/{x}" for x in conjuntos], "competition_sources": [], "kernel_sources": []}
-        json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
+                "dataset_sources": [f"{usuario}/{x}" for x in conjuntos], "competition_sources": [],
+                "kernel_sources": [f"{usuario}/{x}" for x in cuadernos]}
+        with open(os.path.join(d, "kernel-metadata.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         m = re.search(r"version\s+(\d+)", sube.stdout or "", re.I)
         err = (sube.stderr or "") + (sube.stdout or "")
         falla = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
-        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
-                "sha256_codigo": hashlib.sha256(codigo.encode("utf-8")).hexdigest(), "gpu": gpu, "n_conjuntos": len(conjuntos)}
+        # Kaggle sube igual aunque una entrada no exista: solo avisa y sale con 0. Eso aquí es una falla.
+        if sube.returncode == 0 and re.search(r"not valid \w+ sources", err, re.I):
+            falla = "entrada no valida"
+        return {"ok": sube.returncode == 0 and not falla, "version_nueva": int(m.group(1)) if m else None, "falla": falla,
+                "sha256_codigo": hashlib.sha256(codigo.encode("utf-8")).hexdigest(), "gpu": gpu, "n_conjuntos": len(conjuntos),
+                "n_cuadernos": len(cuadernos)}
 
 
 def main():
