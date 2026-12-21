@@ -235,10 +235,14 @@ class Puente:
         if not isinstance(esperados, list) or not esperados or len(esperados) > 200 or not all(
                 isinstance(x, str) and re.fullmatch(r"[0-9a-f]{12}", x) for x in esperados):
             raise ValueError("huellas esperadas invalidas")
-        presentes = {hashlib.sha256(n.encode("utf-8")).hexdigest()[:12] for n in nombres}
+        def huellas(nombres_):
+            return {hashlib.sha256(n.encode("utf-8")).hexdigest()[:12] for n in nombres_}
         esperados = sorted(set(esperados))
-        coinciden = sum(1 for x in esperados if x in presentes)
+        ruta = sum(1 for x in esperados if x in huellas(nombres))
+        base = sum(1 for x in esperados if x in huellas([n.rsplit("/", 1)[-1] for n in nombres]))
+        coinciden = max(ruta, base)
         return {"archivos_en_conjunto": len(nombres), "esperados": len(esperados), "coinciden": coinciden,
+                "coinciden_por_ruta": ruta, "coinciden_por_nombre_base": base,
                 "ok": coinciden == len(esperados)}
 
 
