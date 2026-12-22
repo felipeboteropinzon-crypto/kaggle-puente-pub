@@ -12,6 +12,7 @@ Operaciones (en `ref` va solo el nombre del cuaderno, sin usuario):
                          (base64 de zlib de un JSON {codigo, conjuntos, cuadernos, gpu}); no se guarda ni se imprime
   sobre REF PARTE        parte del resultado CIFRADO (sobre.json) de la última corrida
   conjunto REF           verifica huellas de archivos esperados (carga: {huellas:[...]}), sin nombres
+  cifras REF             cifras.json de la última corrida: solo números y huellas, con esquema fijo
   resultado REF          resumen.json de la última corrida, solo con claves y tipos fijos (sin texto libre)
 """
 import base64, hashlib, json, os, re, subprocess, sys, tempfile, zlib
@@ -91,6 +92,36 @@ def etiqueta(v):
     if not v.isdigit():
         raise ValueError("la versión debe ser un número")
     return f"v{v}"
+
+
+ENTEROS = ("n", "errores", "MB", "contexto", "anon_MB", "archivo_MB", "rss_MB")
+
+
+def validar_cifras(d):
+    def entero(x, tope=10 ** 6):
+        return type(x) is int and 0 <= x <= tope
+
+    def malo():
+        raise ValueError("cifras fuera de esquema")
+    if type(d) is not dict or set(d) != {"version", "brazos", "fallos", "segundos"} or type(d["brazos"]) is not dict:
+        malo()
+    if d["version"] != 1 or not entero(d["version"]) or not entero(d["fallos"], 100) or not entero(d["segundos"]) or len(d["brazos"]) > 6:
+        malo()
+    for k, b in d["brazos"].items():
+        if not re.fullmatch(r"[a-z0-9_]{1,24}", k) or type(b) is not dict:
+            malo()
+        if set(b) != {*ENTEROS, "tok_s", "sha256", "sha_respuestas", "llama_cpp", "puntos", "senuelo"} or not all(entero(b[c]) for c in ENTEROS):
+            malo()
+        if type(b["tok_s"]) is not float or not 0 <= b["tok_s"] < 10000:
+            malo()
+        if not all(type(b[c]) is str and re.fullmatch(r"[0-9a-f]{64}", b[c]) for c in ("sha256", "sha_respuestas")):
+            malo()
+        if type(b["llama_cpp"]) is not str or not re.fullmatch(r"(b\d{4,6})?", b["llama_cpp"]):
+            malo()
+        for c in ("puntos", "senuelo"):
+            if type(b[c]) is not list or len(b[c]) > 600 or not all(type(x) in (int, float) and x in (0, 0.25, 0.5, 0.75, 1) for x in b[c]):
+                malo()
+    return d
 
 
 class Puente:
@@ -194,6 +225,18 @@ class Puente:
         import hashlib
         return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
 
+
+    def cifras(self, ref):
+        """Lee cifras.json. Esquema cerrado: números acotados, huellas hex y nombres cortos de brazo. Cualquier otra
+        cosa se rechaza entera: por aquí no puede salir texto del examen ni de las respuestas."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"cifras\.json$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "cifras.json"), None)
+        if not ruta or os.path.getsize(ruta) > 60000:
+            raise ValueError("no hay cifras")
+        with open(ruta, encoding="utf-8") as f:
+            return validar_cifras(json.load(f))
 
     def resultado(self, ref):
         """Lee resumen.json de la última versión. Solo se aceptan claves y tipos fijos (booleanos, enteros
@@ -317,6 +360,8 @@ def main():
                 res = p.lanzar(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
+            elif op == "cifras":
+                res = p.cifras(ref)
             elif op == "resultado":
                 res = p.resultado(ref)
             elif op == "conjunto":
