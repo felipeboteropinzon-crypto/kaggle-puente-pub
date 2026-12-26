@@ -13,6 +13,7 @@ Operaciones (en `ref` va solo el nombre del cuaderno, sin usuario):
   sobre REF PARTE        parte del resultado CIFRADO (sobre.json) de la última corrida
   conjunto REF           verifica huellas de archivos esperados (carga: {huellas:[...]}), sin nombres
   resultado REF          resumen.json de la última corrida, solo con claves y tipos fijos (sin texto libre)
+  resultado REF cifras   cifras.json de la última corrida: solo números y huellas, con esquema cerrado
 """
 import base64, hashlib, json, os, re, subprocess, sys, tempfile, zlib
 
@@ -221,6 +222,48 @@ class Puente:
         return limpio
 
 
+    def cifras(self, ref):
+        """Lee cifras.json (solo números y huellas). Esquema cerrado: cualquier clave, tipo o texto distinto
+        hace que no salga NADA, porque el registro es público."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"cifras\.json$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "cifras.json"), None)
+        if not ruta or os.path.getsize(ruta) > 64 * 1024:
+            raise ValueError("no hay cifras")
+        with open(ruta, encoding="utf-8") as f:
+            r = json.load(f)
+
+        def num(x):
+            return type(x) in (int, float) and -1e9 < x < 1e9
+
+        def fuera():
+            raise ValueError("cifras fuera de esquema")
+
+        if not isinstance(r, dict) or set(r) != {"version", "brazos", "fallos", "segundos"}:
+            fuera()
+        if not all(num(r[k]) for k in ("version", "fallos", "segundos")):
+            fuera()
+        brazos = r["brazos"]
+        if not isinstance(brazos, dict) or not brazos or set(brazos) - {"base", "litert"}:
+            fuera()
+        numeros = ("n", "errores", "MB", "contexto", "anon_MB", "archivo_MB", "rss_MB", "tok_s")
+        for d in brazos.values():
+            if not isinstance(d, dict) or set(d) != set(numeros) | {"sha256", "sha_respuestas", "llama_cpp", "puntos", "senuelo"}:
+                fuera()
+            if not all(num(d[k]) for k in numeros):
+                fuera()
+            for k in ("sha256", "sha_respuestas"):
+                if not isinstance(d[k], str) or not re.fullmatch(r"[0-9a-f]{64}", d[k]):
+                    fuera()
+            if not isinstance(d["llama_cpp"], str) or not re.fullmatch(r"(b\d{1,6})?", d["llama_cpp"]):
+                fuera()
+            for k in ("puntos", "senuelo"):
+                if not isinstance(d[k], list) or len(d[k]) > 500 or not all(num(x) and 0 <= x <= 1 for x in d[k]):
+                    fuera()
+        return r
+
+
     def conjunto(self, ref, esperados):
         """Solo lectura: comprueba que el conjunto contiene los archivos esperados, comparando huellas
         truncadas (sha256 del NOMBRE, 12 caracteres). Nunca imprime nombres ni contenido."""
@@ -318,7 +361,7 @@ def main():
             elif op == "sobre":
                 res = p.sobre(ref, va)
             elif op == "resultado":
-                res = p.resultado(ref)
+                res = p.cifras(ref) if va == "cifras" else p.resultado(ref)
             elif op == "conjunto":
                 c = json.loads(zlib.decompress(base64.b64decode(leer_carga())).decode("utf-8"))
                 res = p.conjunto(ref, c.get("huellas") or [])
@@ -330,7 +373,7 @@ def main():
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
             if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
                 doc["detalle"] = str(e)
-    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
+    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=None if op == "resultado" else 2, default=str))
     print("PUENTE_RESULTADO_INICIO")
     print(texto[:30000])
     print("PUENTE_RESULTADO_FIN")
