@@ -195,6 +195,20 @@ class Puente:
         return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
 
 
+    def llave_publica(self, ref):
+        """Devuelve SOLO la llave PUBLICA (llave_publica.pem) de la salida de un cuaderno propio; nada más."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"llave_publica\.pem$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "llave_publica.pem"), None)
+        if not ruta or os.path.getsize(ruta) > 2000:
+            raise ValueError("no hay llave publica")
+        with open(ruta, encoding="ascii") as f:
+            t = f.read()
+        if not re.fullmatch(r"-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n?", t):
+            raise ValueError("no es una llave publica")
+        return {"pem": t}
+
     def resultado(self, ref):
         """Lee resumen.json de la última versión. Solo se aceptan claves y tipos fijos (booleanos, enteros
         cortos o valores de una lista): nada de texto libre, para que el registro público no lleve datos."""
@@ -317,6 +331,8 @@ def main():
                 res = p.lanzar(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
+            elif op == "llave_publica":
+                res = p.llave_publica(ref)
             elif op == "resultado":
                 res = p.resultado(ref)
             elif op == "conjunto":
